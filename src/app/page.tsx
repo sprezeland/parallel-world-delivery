@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Search, MapPin, ShoppingBag, Heart, Clock3, Star, ChevronRight, SlidersHorizontal, Menu, X, Plus, Minus, ArrowRight, Sparkles, Compass, PackageCheck } from "lucide-react";
 import { categories, stores, type Store, type MenuItem } from "@/data/seed";
 
@@ -110,9 +110,9 @@ function StoreCard({store,liked,onLike,onOpen}:{store:Store;liked:boolean;onLike
 }
 
 function OrdersPanel() {
-  const [orders] = useState<Array<{id:string;createdAt:string;total:number;status:string;lines:CartLine[]}>>(() => {
-    if (typeof window === "undefined") return [];
-    try { return JSON.parse(localStorage.getItem("pwd-orders") || "[]"); } catch { return []; }
-  });
+  const [orders, setOrders] = useState<Array<{id:string;createdAt:string;total:number;status:string;lines:CartLine[]}>>([]);
+  useEffect(() => {
+    try { setOrders(JSON.parse(localStorage.getItem("pwd-orders") || "[]")); } catch { setOrders([]); }
+  }, []);
   return <section className="orders-panel"><div className="eyebrow dark">YOUR PWD JOURNEY</div><h2>我的虛擬訂單</h2><p>在平行世界裡留下的每一次點餐紀錄。</p>{orders.length===0?<div className="empty-state"><PackageCheck size={32}/><b>還沒有虛擬訂單</b><span>探索店家、選擇喜歡的料理，完成一次模擬點餐。</span></div>:orders.map(order=><article className="order-card" key={order.id}><div><b>{order.id}</b><small>{order.createdAt}</small></div><span className="order-status">{order.status}</span><div className="order-items">{order.lines.map(l=><span key={l.storeId+l.item.id}>{l.item.name} × {l.quantity}</span>)}</div><strong>{money(order.total)}</strong></article>)}</section>;
 }
