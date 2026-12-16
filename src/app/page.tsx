@@ -14,6 +14,7 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [cartReady, setCartReady] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [liked, setLiked] = useState<string[]>([]);
   const [tab, setTab] = useState<"home" | "explore" | "orders">("home");
@@ -110,11 +111,38 @@ export default function Home() {
     return matchCategory && matchQuery;
   }), [liveStores, activeCategory, query]);
 
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("pwd-cart") || "[]");
+      if (Array.isArray(saved)) {
+        const validLines = saved.filter((line): line is CartLine =>
+          line && typeof line.storeId === "string" && line.item &&
+          typeof line.item.id === "string" && Number.isInteger(line.quantity) && line.quantity > 0
+        );
+        const firstStoreId = validLines[0]?.storeId;
+        setCart(firstStoreId ? validLines.filter(line => line.storeId === firstStoreId) : []);
+      }
+    } catch {
+      localStorage.removeItem("pwd-cart");
+    } finally {
+      setCartReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (cartReady) localStorage.setItem("pwd-cart", JSON.stringify(cart));
+  }, [cart, cartReady]);
+
   const cartCount = cart.reduce((n, line) => n + line.quantity, 0);
   const subtotal = cart.reduce((n, line) => n + line.item.price * line.quantity, 0);
-  const delivery = cart.length ? Math.max(...cart.map(line => liveStores.find(s => s.id === line.storeId)?.fee ?? 0)) : 0;
+  const delivery = cart.length ? (liveStores.find(s => s.id === cart[0].storeId)?.fee ?? 0) : 0;
 
   function addItem(store: Store, item: MenuItem) {
+    if (cart.length > 0 && cart[0].storeId !== store.id) {
+      setNotice(`購物袋目前屬於「${liveStores.find(s => s.id === cart[0].storeId)?.name ?? "其他店家"}」。請先清空購物袋，才能加入不同店家的商品。`);
+      window.setTimeout(() => setNotice(""), 3500);
+      return;
+    }
     setCart(old => {
       const found = old.find(line => line.storeId === store.id && line.item.id === item.id);
       return found ? old.map(line => line.storeId === store.id && line.item.id === item.id ? { ...line, quantity: line.quantity + 1 } : line) : [...old, { storeId: store.id, item, quantity: 1 }];
@@ -133,6 +161,7 @@ export default function Home() {
     const existing = JSON.parse(localStorage.getItem("pwd-orders") || "[]");
     localStorage.setItem("pwd-orders", JSON.stringify([order, ...existing]));
     setCart([]);
+    localStorage.removeItem("pwd-cart");
     setCartOpen(false);
     setTab("orders");
     setNotice("虛擬訂單已成立！這不會產生真實付款或配送。");
