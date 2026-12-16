@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Search, MapPin, ShoppingBag, Heart, Clock3, Star, ChevronRight, SlidersHorizontal, Menu, X, Plus, Minus, ArrowRight, Sparkles, Compass, PackageCheck } from "lucide-react";
-import { categories, stores, type Store, type MenuItem } from "@/data/seed";
+import { categories, stores as visualSeedStores, type Store, type MenuItem } from "@/data/seed";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type CartLine = { storeId: string; item: MenuItem; quantity: number };
 
@@ -17,17 +18,101 @@ export default function Home() {
   const [liked, setLiked] = useState<string[]>([]);
   const [tab, setTab] = useState<"home" | "explore" | "orders">("home");
   const [notice, setNotice] = useState("");
+  const [liveStores, setLiveStores] = useState<Store[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
 
-  const filtered = useMemo(() => stores.filter(s => {
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadCatalog() {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const [storesResult, productsResult] = await Promise.all([
+          supabase
+            .from("stores")
+            .select("id, slug, name, cuisine, description, story, address_label, cover_image_url, rating, review_count, delivery_fee, estimated_prep_minutes, opening_hours, is_open")
+            .eq("is_published", true)
+            .order("name"),
+          supabase
+            .from("products")
+            .select("id, store_id, category, name, description, price, is_available, sort_order")
+            .eq("is_available", true)
+            .order("sort_order"),
+        ]);
+
+        if (storesResult.error) throw storesResult.error;
+        if (productsResult.error) throw productsResult.error;
+
+        const productRows = productsResult.data ?? [];
+        const mapped = (storesResult.data ?? []).map((row): Store => {
+          const visual = visualSeedStores.find(item => item.slug === row.slug);
+          const hours = row.opening_hours && typeof row.opening_hours === "object"
+            ? String((row.opening_hours as { display?: string }).display ?? "")
+            : "";
+          const prepMinutes = Number(row.estimated_prep_minutes ?? 25);
+          const menu: MenuItem[] = productRows
+            .filter(product => product.store_id === row.id)
+            .map(product => ({
+              id: product.id,
+              name: product.name,
+              description: product.description ?? "",
+              price: Number(product.price),
+              category: product.category ?? "人氣推薦",
+              popular: product.sort_order <= 2,
+            }));
+
+          return {
+            id: row.id,
+            slug: row.slug,
+            name: row.name,
+            cuisine: row.cuisine,
+            tagline: row.description ?? "",
+            story: row.story ?? "",
+            area: (row.address_label ?? "").replace("（虛構位置）", "").replace("（虛構）", ""),
+            addressHint: row.address_label ?? "草屯鎮（虛構位置）",
+            eta: `${prepMinutes}–${prepMinutes + 10} 分`,
+            fee: Number(row.delivery_fee ?? 0),
+            rating: Number(row.rating ?? 0),
+            reviewCount: Number(row.review_count ?? 0),
+            priceLevel: visual?.priceLevel ?? "$",
+            hours,
+            open: Boolean(row.is_open),
+            accent: visual?.accent ?? "#718078",
+            cover: row.cover_image_url ?? visual?.cover ?? "",
+            logo: visual?.logo ?? row.name.slice(0, 1),
+            featured: visual?.featured ?? false,
+            menu,
+          };
+        });
+
+        if (!cancelled) {
+          setLiveStores(mapped);
+          setCatalogError("");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setCatalogError(error instanceof Error ? error.message : "讀取餐廳資料時發生錯誤。");
+        }
+      } finally {
+        if (!cancelled) setCatalogLoading(false);
+      }
+    }
+
+    loadCatalog();
+    return () => { cancelled = true; };
+  }, []);
+
+  const filtered = useMemo(() => liveStores.filter(s => {
     const matchCategory = activeCategory === "全部" || s.cuisine === activeCategory;
     const q = query.trim().toLowerCase();
     const matchQuery = !q || [s.name, s.cuisine, s.tagline, s.area, ...s.menu.map(m => m.name)].join(" ").toLowerCase().includes(q);
     return matchCategory && matchQuery;
-  }), [activeCategory, query]);
+  }), [liveStores, activeCategory, query]);
 
   const cartCount = cart.reduce((n, line) => n + line.quantity, 0);
   const subtotal = cart.reduce((n, line) => n + line.item.price * line.quantity, 0);
-  const delivery = cart.length ? Math.max(...cart.map(line => stores.find(s => s.id === line.storeId)?.fee ?? 0)) : 0;
+  const delivery = cart.length ? Math.max(...cart.map(line => liveStores.find(s => s.id === line.storeId)?.fee ?? 0)) : 0;
 
   function addItem(store: Store, item: MenuItem) {
     setCart(old => {
@@ -54,7 +139,7 @@ export default function Home() {
     window.setTimeout(() => setNotice(""), 4000);
   }
 
-  const featured = stores.filter(s => s.featured);
+  const featured = liveStores.filter(s => s.featured);
 
   return <main>
     <div className="announcement"><Sparkles size={14}/> 平行世界已在草屯開張 · 目前為虛擬體驗，不提供實際餐點配送</div>
@@ -82,14 +167,14 @@ export default function Home() {
         <div className="featured-grid">{featured.map((s,i)=><button className={`feature-card feature-${i}`} key={s.id} onClick={() => setSelectedStore(s)} style={{backgroundImage:`linear-gradient(90deg,rgba(24,27,24,.82),rgba(24,27,24,.05)),url(${s.cover})`}}><span className="feature-label">EDITOR&apos;S PICK</span><strong>{s.name}</strong><span>{s.tagline}</span><small><Star size={13} fill="currentColor"/> {s.rating}　·　{s.cuisine}</small></button>)}</div>
       </>}
 
-      {tab === "explore" && <section className="map-section"><div className="section-head"><div><div className="eyebrow dark">DISCOVER THE NEIGHBORHOOD</div><h2>探索草屯地圖</h2><p>虛構店家分布於真實生活圈，位置為體驗用示意點。</p></div></div><div className="map-placeholder"><div className="map-grid"/><div className="map-river"/><div className="map-road road-a"/><div className="map-road road-b"/><div className="map-road road-c"/><span className="map-town">草屯鎮 CAOTUN</span>{stores.map((s,i)=><button key={s.id} className="map-pin" style={{left:`${12+(i*23)%76}%`,top:`${18+(i*37)%65}%`}} onClick={()=>setSelectedStore(s)} title={s.name}><span>{s.logo}</span></button>)}<div className="map-legend"><b><span/> PWD 虛構店家</b><small>草屯生活圈示意地圖</small></div></div><div className="map-foot"><Compass size={17}/> 選擇地圖上的標記，查看店家與菜單。正式道路底圖及路線導航將於地圖整合階段接入。</div></section>}
+      {tab === "explore" && <section className="map-section"><div className="section-head"><div><div className="eyebrow dark">DISCOVER THE NEIGHBORHOOD</div><h2>探索草屯地圖</h2><p>虛構店家分布於真實生活圈，位置為體驗用示意點。</p></div></div><div className="map-placeholder"><div className="map-grid"/><div className="map-river"/><div className="map-road road-a"/><div className="map-road road-b"/><div className="map-road road-c"/><span className="map-town">草屯鎮 CAOTUN</span>{liveStores.map((s,i)=><button key={s.id} className="map-pin" style={{left:`${12+(i*23)%76}%`,top:`${18+(i*37)%65}%`}} onClick={()=>setSelectedStore(s)} title={s.name}><span>{s.logo}</span></button>)}<div className="map-legend"><b><span/> PWD 虛構店家</b><small>草屯生活圈示意地圖</small></div></div><div className="map-foot"><Compass size={17}/> 選擇地圖上的標記，查看店家與菜單。正式道路底圖及路線導航將於地圖整合階段接入。</div></section>}
 
       {tab === "orders" && <OrdersPanel/>}
 
       {tab !== "orders" && <>
         <section className="section-head restaurant-head" id="restaurants"><div><div className="eyebrow dark">THE NEIGHBORHOOD COLLECTION</div><h2>草屯人氣餐廳</h2><p>10 間虛構店家，各自有自己的故事與招牌料理。</p></div><span className="store-count">{filtered.length} STORES</span></section>
         <div className="filters"><div className="category-scroll">{categories.map(c=><button key={c} className={activeCategory===c?"category-active":""} onClick={()=>setActiveCategory(c)}>{c}</button>)}</div><button className="filter-button" onClick={()=>{setActiveCategory("全部");setQuery("");}}><SlidersHorizontal size={15}/> 清除篩選</button></div>
-        {filtered.length ? <div className="store-grid">{filtered.map(s=><StoreCard key={s.id} store={s} liked={liked.includes(s.id)} onLike={()=>setLiked(old=>old.includes(s.id)?old.filter(x=>x!==s.id):[...old,s.id])} onOpen={()=>setSelectedStore(s)}/>)}</div> : <div className="empty-state"><Search size={30}/><b>沒有找到符合的店家</b><span>試試其他關鍵字或料理分類。</span></div>}
+        {catalogLoading ? <div className="empty-state"><span>正在載入草屯的平行世界店家…</span></div> : catalogError ? <div className="empty-state"><b>暫時無法載入餐廳資料</b><span>{catalogError}</span><button onClick={() => window.location.reload()}>重新載入</button></div> : filtered.length ? <div className="store-grid">{filtered.map(s=><StoreCard key={s.id} store={s} liked={liked.includes(s.id)} onLike={()=>setLiked(old=>old.includes(s.id)?old.filter(x=>x!==s.id):[...old,s.id])} onOpen={()=>setSelectedStore(s)}/>)}</div> : <div className="empty-state"><Search size={30}/><b>沒有找到符合的店家</b><span>試試其他關鍵字或料理分類。</span></div>}
       </>}
     </div>
 
