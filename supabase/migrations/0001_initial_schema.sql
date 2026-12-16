@@ -178,8 +178,8 @@ create policy "Users can remove own favorites" on public.favorites
 
 create policy "Users can read own orders" on public.orders
   for select to authenticated using (auth.uid() = user_id);
-create policy "Users can create own virtual orders" on public.orders
-  for insert to authenticated with check (auth.uid() = user_id);
+-- Order creation will be performed by a trusted server endpoint that recalculates
+-- prices from the catalog; clients cannot insert arbitrary totals directly.
 create policy "Users can read items from own orders" on public.order_items
   for select to authenticated using (
     exists (select 1 from public.orders o where o.id = order_id and o.user_id = auth.uid())
@@ -193,7 +193,7 @@ create policy "Users can read events from own orders" on public.delivery_events
 grant usage on schema public to anon, authenticated;
 grant select on public.stores, public.products, public.product_options to anon, authenticated;
 grant select, insert, update, delete on public.profiles, public.favorites to authenticated;
-grant select, insert on public.orders to authenticated;
+grant select on public.orders to authenticated;
 grant select on public.order_items, public.delivery_events to authenticated;
 
 comment on table public.orders is 'Virtual/simulated PWD orders only. No payment or physical fulfilment.';
